@@ -44,8 +44,8 @@ app/src/main/java/com/takehome/weather
 
 ## 状态
 
-- 服务器数据走 `WeatherRepository`，由 ViewModel 放进 `WeatherUiState`。
-- 搜索用 `debounce` + `flatMapLatest`，新的输入会取消上一次请求。
+- 请求在 `WeatherApi`：地点搜索和预报各一个方法。`WeatherRepository` 调这两个方法，转成 `Place` 和 `Forecast`。
+- ViewModel 是同一条路：`onAction` 先改 `WeatherUiState`，再让 Repository 请求，最后把结果写回状态。搜索会先等 280ms，新的输入取消上一轮。
 - 城市、温度单位、最近 6 条记录存在 `SharedPreferences`。这三项要在进程起来时同步读出来，DataStore 的首次读取是异步的，这里用不上。
 - 摄氏是唯一缓存。17.2°C 显示为 17°，换成华氏是 63°（按 17.2 换算后再取整，不是把 17 再换算）。
 
@@ -63,8 +63,8 @@ app/src/main/java/com/takehome/weather
 
 功能停在搜索、当前天气、预报和失败状态。下面每条都是少做一件事的理由。
 
-- **搜索跟着输入走，预报跟着一次动作走。** 打字只改 `query`，防抖后的新内容会取消上一轮搜索。选城市同时还要清掉输入、记下最近搜索、取消上一份预报；重试还要留住已经显示的数据。这些不能从「城市有没有变」推出来，所以预报是一次命令。
-- **一份界面状态，事件单向流进 ViewModel。** `WeatherUiState` 用 StateFlow 推给 Compose。没有再加 UseCase：搜索、预报、逆地理各自只是一次仓库调用。
+- **Action、Repository、Api 三条直线。** 界面只发 `WeatherAction`。ViewModel 改状态并调用 `WeatherRepository`，仓库再调用 `WeatherApi`。搜索和预报都是这一条，没有单独的数据流。
+- **一份界面状态。** `WeatherUiState` 用 StateFlow 推给 Compose。没有再加 UseCase：搜索、预报、逆地理各自只是一次仓库调用。
 - **定位提示留在页面上。** 拒绝、超时只属于这一次点击，进程重启不用恢复，所以没有写进 `WeatherUiState`。
 - **资讯是底部弹层。** 首页继续留着当前天气和未来几天。点中某一天才拉起那天的详情，收起后还是原来的首页。没有第二个 Activity。
 - **Compose，而不是 XML。** 页面是一份随状态变化的文档，列表、折线和空态用声明式写更直接。弹层用 `ModalBottomSheet`，没有使用 Compose `Dialog`。

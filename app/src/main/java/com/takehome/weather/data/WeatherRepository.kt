@@ -1,11 +1,7 @@
 package com.takehome.weather.data
 
-import com.takehome.weather.data.remote.CURRENT_FIELDS
-import com.takehome.weather.data.remote.DAILY_FIELDS
-import com.takehome.weather.data.remote.ForecastApi
-import com.takehome.weather.data.remote.GeocodingApi
 import com.takehome.weather.data.remote.GeocodingResultDto
-import com.takehome.weather.data.remote.HOURLY_FIELDS
+import com.takehome.weather.data.remote.WeatherApi
 import com.takehome.weather.domain.GeocodingHit
 import com.takehome.weather.domain.dedupePlaces
 import com.takehome.weather.domain.model.FailureReason
@@ -30,25 +26,20 @@ interface WeatherRepository {
 }
 
 class DefaultWeatherRepository(
-    private val geocodingApi: GeocodingApi,
-    private val forecastApi: ForecastApi,
+    private val api: WeatherApi,
     private val geocoder: LocationLabeler,
 ) : WeatherRepository {
     override suspend fun search(query: String): List<Place> = guard {
         searchWithAliases(query) { name ->
-            val response = geocodingApi.search(name)
-            val hits = response.results.orEmpty().map { it.toHit() }
+            val hits = api.searchPlaces(name).map { it.toHit() }
             dedupePlaces(preferSettlements(hits).mapNotNull(::toPlace))
         }
     }
 
     override suspend fun forecast(place: Place): Forecast = guard {
-        val response = forecastApi.forecast(
+        val response = api.forecast(
             latitude = formatCoordinate(place.latitude),
             longitude = formatCoordinate(place.longitude),
-            current = CURRENT_FIELDS,
-            hourly = HOURLY_FIELDS,
-            daily = DAILY_FIELDS,
         )
         mapForecast(response)
     }

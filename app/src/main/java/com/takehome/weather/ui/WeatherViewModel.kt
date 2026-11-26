@@ -12,19 +12,11 @@ import com.takehome.weather.domain.model.Place
 import com.takehome.weather.domain.model.TemperatureUnit
 import com.takehome.weather.domain.model.WeatherException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -86,7 +78,7 @@ class WeatherViewModel(
 ) : ViewModel() {
     private val _state = MutableStateFlow(WeatherUiState())
     val state: StateFlow<WeatherUiState> = _state.asStateFlow()
-    private val searchRetries = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    private var searchJob: Job? = null
     private var forecastJob: Job? = null
 
     init {
@@ -98,67 +90,60 @@ class WeatherViewModel(
             forecastStatus = if (stored.place == null) ForecastStatus.Idle else ForecastStatus.Loading,
         )
         stored.place?.let { refreshForecast(it) }
-        observeSearch()
     }
 
     fun onAction(action: WeatherAction) {
         when (action) {
-            is WeatherAction.QueryChanged -> _state.update { it.copy(query = action.value) }
+            is WeatherAction.QueryChanged -> onQueryChanged(action.value)
             is WeatherAction.PlaceSelected -> select(action.place)
-            is WeatherAction.UnitSelected -> {
-                _state.update { it.copy(unit = action.unit) }
-                persist()
-            }
+            is WeatherAction.UnitSelected -> onUnitSelected(action.unit)
             WeatherAction.RetryForecast -> _state.value.selected?.let { refreshForecast(it, keepExisting = true) }
-            WeatherAction.RetrySearch -> searchRetries.tryEmit(_state.value.query.trim())
+            WeatherAction.RetrySearch -> search(_state.value.query, debounce = false)
             is WeatherAction.CoordinatesFound -> labelAndSelect(action.latitude, action.longitude)
             is WeatherAction.DayOpened -> openDay(action.date)
             WeatherAction.InfoClosed -> _state.update { it.copy(infoDate = null) }
         }
     }
 
-    @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
-    private fun observeSearch() {
-        viewModelScope.launch {
-            val typed = _state
-                .map { it.query.trim() }
-                .distinctUntilChanged()
-                .debounce(searchDebounceMillis)
-            merge(typed, searchRetries)
-                .flatMapLatest { query ->
-                    flow {
-                        if (query.isEmpty()) {
-                            emit(SearchState.Idle)
-                            return@flow
-                        }
-                        emit(SearchState.Loading)
-                        emit(loadSearch(query))
-                    }
-                }
-                .collect { search ->
-                    _state.update { current ->
-                        if (current.query.isBlank() && search !is SearchState.Idle) {
-                            current
-                        } else {
-                            current.copy(search = search)
-                        }
-                    }
-                }
-        }
+    private fun onQueryChanged(value: String) {
+        val previous = _state.value.query
+        _state.update { it.copy(query = value) }
+        if (previous.trim() == value.trim()) return
+        search(value, debounce = true)
     }
 
-    private suspend fun loadSearch(query: String): SearchState {
-        return try {
-            val places = repository.search(query)
-            if (places.isEmpty()) SearchState.Empty else SearchState.Results(places)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            SearchState.Failed(reasonOf(error))
+    private fun onUnitSelected(unit: TemperatureUnit) {
+        _state.update { it.copy(unit = unit) }
+        persist()
+    }
+
+    private fun search(raw: String, debounce: Boolean) {
+        searchJob?.cancel()
+        val query = raw.trim()
+        if (query.isEmpty()) {
+            _state.update { it.copy(search = SearchState.Idle) }
+            return
+        }
+        searchJob = viewModelScope.launch {
+            if (debounce) delay(searchDebounceMillis)
+            if (_state.value.query.trim() != query) return@launch
+            _state.update { it.copy(search = SearchState.Loading) }
+            try {
+                val places = repository.search(query)
+                if (_state.value.query.trim() != query) return@launch
+                val next = if (places.isEmpty()) SearchState.Empty else SearchState.Results(places)
+                _state.update { it.copy(search = next) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (_state.value.query.trim() != query) return@launch
+                _state.update { it.copy(search = SearchState.Failed(reasonOf(error))) }
+            }
         }
     }
 
     private fun select(place: Place) {
+        searchJob?.cancel()
         val recents = (listOf(place) + _state.value.recents.filterNot { isSamePlace(it, place) }).take(RECENT_LIMIT)
         _state.update {
             it.copy(

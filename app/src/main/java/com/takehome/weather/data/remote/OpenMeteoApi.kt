@@ -39,3 +39,22 @@ internal const val HOURLY_FIELDS = "temperature_2m,precipitation_probability,wea
 internal const val DAILY_FIELDS = "weather_code,temperature_2m_max,temperature_2m_min," +
     "precipitation_probability_max,precipitation_sum,wind_speed_10m_max,wind_direction_10m_dominant," +
     "sunrise,sunset,uv_index_max"
+
+class WeatherApi(
+    private val geocodingApi: GeocodingApi,
+    private val forecastApi: ForecastApi,
+) {
+    suspend fun searchPlaces(name: String): List<GeocodingResultDto> {
+        return geocodingApi.search(name).results.orEmpty()
+    }
+
+    suspend fun forecast(latitude: String, longitude: String): ForecastResponse {
+        return forecastApi.forecast(
+            latitude = latitude,
+            longitude = longitude,
+            current = CURRENT_FIELDS,
+            hourly = HOURLY_FIELDS,
+            daily = DAILY_FIELDS,
+        )
+    }
+}

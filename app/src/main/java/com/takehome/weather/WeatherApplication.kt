@@ -8,6 +8,7 @@ import com.takehome.weather.data.PlatformGeocoder
 import com.takehome.weather.data.SharedWeatherStore
 import com.takehome.weather.data.remote.ForecastApi
 import com.takehome.weather.data.remote.GeocodingApi
+import com.takehome.weather.data.remote.WeatherApi
 import com.takehome.weather.ui.WeatherViewModelFactory
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -32,9 +33,12 @@ class WeatherApplication : Application() {
             }
             .build()
         val json = Json { ignoreUnknownKeys = true }
-        val repository = DefaultWeatherRepository(
+        val api = WeatherApi(
             geocodingApi = retrofit(GEOCODING_URL, client, json).create(GeocodingApi::class.java),
             forecastApi = retrofit(FORECAST_URL, client, json).create(ForecastApi::class.java),
+        )
+        val repository = DefaultWeatherRepository(
+            api = api,
             geocoder = PlatformGeocoder(this, getString(R.string.current_location)),
         )
         factory = WeatherViewModelFactory(repository, SharedWeatherStore(this))
